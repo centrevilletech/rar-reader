@@ -279,11 +279,8 @@ impl Decoder {
             return Err(Error::Limit(LimitKind::Memory));
         }
         let size = usize::try_from(window_size).map_err(|_| Error::Limit(LimitKind::Memory))?;
-        let mut window = Vec::new();
-        window
-            .try_reserve_exact(size)
-            .map_err(|_| Error::Limit(LimitKind::Memory))?;
-        window.resize(size, 0);
+        // Zeroed memory from the allocator: pages are touched only as the window fills.
+        let window = vec![0u8; size];
         Ok(Self {
             window,
             window_size,

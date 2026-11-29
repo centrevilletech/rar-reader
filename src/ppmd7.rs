@@ -205,9 +205,9 @@ impl Ppmd7 {
         let total = (align_offset as usize)
             .checked_add(size as usize)?
             .checked_add(UNIT_SIZE as usize)?;
-        let mut heap = Vec::new();
-        heap.try_reserve_exact(total).ok()?;
-        heap.resize(total, 0);
+        // Zeroed memory from the allocator: pages are touched only as the model grows. The
+        // caller has already checked the size against its memory limit.
+        let heap = vec![0u8; total];
 
         let mut p = Self {
             heap,

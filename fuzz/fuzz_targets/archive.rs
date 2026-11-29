@@ -9,8 +9,8 @@ use std::io::Cursor;
 
 fn limits() -> Limits {
     let mut l = Limits::default();
-    l.max_memory = 64 << 20;
-    l.max_entry_size = 32 << 20;
+    l.max_memory = 32 << 20;
+    l.max_entry_size = 4 << 20;
     l.max_total_size = 128 << 20;
     l
 }
