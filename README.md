@@ -40,17 +40,22 @@ long as the notices in LICENSE and NOTICE stay with it.
 
 ## What it reads
 
-| Feature | Read | Not read |
-| --- | --- | --- |
-| RAR 1.5 to 4.x container | Main, file, comment, recovery and other blocks; Unicode and code page file names; extended times; MS-DOS, Windows and Unix attributes | Encrypted headers (reported as such) |
-| RAR 4 compression | Stored; RAR 2.9 to 4.x LZSS with Huffman tables; PPMd variant H blocks; the delta, x86 E8, x86 E8/E9, RGB and audio filters | RAR 1.5 and 2.x compression (unpack versions 15 to 26); filter programs other than the five standard ones; filters inside PPMd blocks; files that continue a solid stream (libarchive does not read them either) |
-| RAR 5 container | Main, file, service and end blocks; UTF-8 names; times in Unix or Windows format; file version records; Windows and Unix attributes | Encrypted headers (reported as such) |
-| RAR 5 compression | Stored; LZSS (compression version 0, dictionaries up to 4 GiB within the memory limit); the delta, x86 E8, x86 E8/E9 and ARM filters; solid streams | RAR 7's compression version 1; files of unknown size |
-| Checksums | CRC-32 (RAR 4 and 5), BLAKE2sp (RAR 5), verified on every extraction | |
-| Multi-volume sets | RAR 4 (`.rar`, `.r00`, `.r01`, ... and `.partN.rar`) and RAR 5 (`.partN.rar`), files split across volumes, solid streams across volumes | |
-| Self-extracting archives | The archive after a Windows (`MZ`) or ELF executable stub, which is skipped and never run | |
-| Links | Unix and Windows symbolic links, junctions, hard links and RAR 5 file copies are listed with their targets | They are never followed or created |
-| Encryption | Encrypted entries and encrypted headers are detected and reported | Decryption |
+| Feature | Read | Not read | Checked on |
+| --- | --- | --- | --- |
+| RAR 1.5 to 4.x container | Main, file, comment, recovery and other blocks; Unicode and code page file names; extended times; MS-DOS, Windows and Unix attributes | Encrypted headers (reported as such) | Real archives and test archives |
+| RAR 4 stored and LZSS (RAR 2.9 to 4.x) | Yes | RAR 1.5 and 2.x compression (unpack versions 15 to 26) | Real archives and test archives |
+| RAR 4 PPMd variant H | Yes, also switching with LZSS blocks | Filters inside PPMd blocks | Test archives, fuzzing |
+| RAR 4 filters | Delta, x86 E8, x86 E8/E9, RGB, audio, recognised by their code as libarchive does | Any other filter program | Delta, RGB, audio: real archives; E8/E9: a test archive; E8 alone: unit tests and fuzzing only |
+| RAR 4 solid archives | The first file of a solid stream | Files that continue a solid stream (libarchive does not read them either) | Typed error tested |
+| RAR 5 container | Main, file, service and end blocks; UTF-8 names; Unix and Windows times; file versions; Windows and Unix attributes | Encrypted headers (reported as such) | Real archives and test archives |
+| RAR 5 stored and LZSS | Compression version 0, dictionaries up to 4 GiB within the memory limit | RAR 7's compression version 1; files of unknown size | Real archives and test archives |
+| RAR 5 filters | Delta, x86 E8, x86 E8/E9, ARM | | Delta: real archives; all four: test archives |
+| RAR 5 solid archives | Yes, entries in any order | | Test archives, also across volumes |
+| Checksums | CRC-32 (RAR 4 and 5) and BLAKE2sp (RAR 5), verified on every extraction | | Real archives and test archives |
+| Multi-volume sets | RAR 4 (`.rar`, `.r00`, `.r01`, ... and `.partN.rar`) and RAR 5 (`.partN.rar`), files split across volumes | | Test archives (`.partN` naming; the old naming by unit tests of the volume names) |
+| Self-extracting archives | The archive after a Windows (`MZ`) or ELF executable stub, which is skipped and never run | | libarchive's RAR 4 and RAR 5 self-extracting test archives (local), invented stubs (CI) |
+| Links | Unix and Windows symbolic links, junctions, hard links and RAR 5 file copies, listed with their targets | They are never followed or created | Test archives |
+| Encryption | Encrypted entries and encrypted headers are detected and reported | Decryption | Test archives |
 
 Reading encrypted archives would need the ciphers (AES-128 for RAR 3 and 4,
 AES-256 for RAR 5, and the older RAR 2 cipher), their key derivations and
@@ -107,7 +112,40 @@ matches, and links in the archive are reported but not created.
 
 ## How it was verified
 
-To be completed.
+- **Unit tests** (`cargo test`, run in CI): the bit readers of both
+  formats, both Huffman code builders (canonical codes, long codes past the
+  lookup table, over-subscribed and empty codes), the PPMd model's tables
+  and thousands of random inputs through it, each RAR 4 filter on invented
+  data, the RAR 4 filter code reader, the RAR 5 variable-length numbers and
+  extra records, RAR 4 name decoding (both Unicode forms, code page names),
+  extended times, CRC-32 and BLAKE2s (RFC 7693's test vector), the path
+  check and the volume names.
+- **libarchive's test archives** (`tests/fixtures.rs`, run in CI on
+  Linux, Windows and macOS): every feature in the table above that has a
+  test archive, the volume callback, refusals with their typed errors,
+  limits, an invented self-extractor stub, an archive read from the middle
+  of a larger stream, every damaged archive in libarchive's test set, and
+  for eight archives every truncation and 3,000 fixed pseudo-random
+  corruptions each, all without a panic.
+- **Against bsdtar and 7-Zip** (`tests/tool_compare.rs`, local only,
+  skipped unless `RAR_COMPARE` names a list of archives): every file
+  rar-reader extracts must be equal byte for byte to the tool's. Run on 101
+  archives (libarchive's test archives, including its two self-extracting
+  ones, and nine RAR archives of game mods published online: five RAR 4 and
+  four RAR 5, the largest 182 MB unpacked), 226 files: 202 equal to bsdtar
+  3.8.10, 220 equal to 7-Zip 25.01, none different. The others are files
+  that bsdtar cannot read from the command line (RAR 4 volume sets) or that
+  rar-reader refuses (encrypted or damaged entries).
+- What was exercised on real data: RAR 4 stored, LZSS, the delta, RGB and
+  audio filters (thousands of times in the game mods), PPMd and the x86
+  E8/E9 filter (libarchive's test archives); RAR 5 stored, LZSS, solid,
+  volumes and all four filters. The RAR 4 x86 E8 filter without E9 is ported
+  and unit-tested but no test archive uses it.
+- **Fuzzing**: see below.
+
+No test archive in this repository was made for it: they are libarchive's
+(see `tests/fixtures/libarchive/README.md`). The comparison with real-world
+archives is local only.
 
 ## Speed
 

@@ -1194,7 +1194,7 @@ impl Ppmd7 {
 
     fn decode_symbol_inner(&mut self, rc: &mut RangeDecoder, input: &mut dyn ByteIn) -> i32 {
         // MASK(sym): 0xFF (-1 as a signed char) for symbols still possible, 0 for masked ones.
-        let mut char_mask = [0xFFu8; 256];
+        let mut char_mask: [u8; 256];
         let mc = self.min_context;
         let ns = self.num_stats(mc);
         if ns != 1 {
@@ -1234,6 +1234,7 @@ impl Ppmd7 {
             }
             self.hi_bits_flag = u32::from(self.hb2flag[usize::from(self.sym(self.found_state))]);
             rc.decode(hi_cnt, self.summ_freq(mc).wrapping_sub(hi_cnt), input);
+            char_mask = [0xFF; 256];
             char_mask[usize::from(self.sym(s))] = 0;
             let mut i = ns - 1;
             loop {
@@ -1282,6 +1283,7 @@ impl Ppmd7 {
             let prob = prob - get_mean(prob);
             self.bin_summ[row][col] = prob as u16;
             self.init_esc = u32::from(PPMD7_K_EXP_ESCAPE[(prob >> 10) as usize & 15]);
+            char_mask = [0xFF; 256];
             char_mask[usize::from(self.sym(one))] = 0;
             self.prev_success = 0;
         }
