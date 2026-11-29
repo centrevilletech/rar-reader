@@ -14,6 +14,7 @@ categories = ["compression", "command-line-utilities"]
 [[bin]]
 name = "rar-reader"
 path = "src/main.rs"
+doc = false
 
 [dependencies]
 rar-reader = { path = "..", version = "0.1.0" }

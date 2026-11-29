@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --release
+      - name: Command line tool
+        run: cargo build --release -p rar-reader-cli
+
+  docs-and-package:
+    name: Docs and package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --workspace
+      - name: Doc tests
+        run: cargo test --doc
+      - name: Package
+        run: cargo package -p rar-reader
+
+  msrv:
+    name: Rust 1.75
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install 1.75 --profile minimal
+          rustup default 1.75
+      - name: Build all targets
+        run: cargo build --release --workspace --all-targets
+      - name: Tests
+        run: cargo test --release --workspace
+
+  fuzz:
+    name: Fuzz (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust nightly and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --locked
+      - name: Build fuzz targets
+        run: cargo +nightly fuzz build
+      - name: Run each fuzz target from its seeds
+        run: |
+          for target in archive headers rar4_lz ppmd rar5 filters; do
+            case $target in
+              archive|headers) seeds=tests/fixtures/libarchive ;;
+              *) seeds=fuzz/seeds/$target ;;
+            esac
+            mkdir -p /tmp/fuzz-corpus/$target
+            cargo +nightly fuzz run "$target" /tmp/fuzz-corpus/$target "$seeds" -- \
+              -max_total_time=30 \
+              -rss_limit_mb=2048 \
+              -malloc_limit_mb=1024 \
+              -timeout=20 \
+              -max_len=262144
+          done

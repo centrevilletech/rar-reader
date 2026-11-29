@@ -1,0 +1,100 @@
+name: Release
+
+# For a version tag (v0.1.0, ...): check the crate package, build the command line program for
+# each platform, and attach the archives and their SHA-256 checksums to a GitHub release.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Crate package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Version matches the tag
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "v$version" = "$GITHUB_REF_NAME"
+      - name: Tests
+        run: cargo test --workspace --release
+      - name: Package
+        run: cargo package -p rar-reader
+
+  binaries:
+    name: ${{ matrix.target }}
+    needs: package
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-latest, target: aarch64-pc-windows-msvc }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
+      - name: musl tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build
+        shell: bash
+        run: cargo build --release --locked -p rar-reader-cli --target ${{ matrix.target }}
+      - name: Archive
+        shell: bash
+        run: |
+          name=rar-reader-${GITHUB_REF_NAME}-${{ matrix.target }}
+          mkdir "$name"
+          cp LICENSE NOTICE README.md "$name/"
+          if [ -f target/${{ matrix.target }}/release/rar-reader.exe ]; then
+            cp target/${{ matrix.target }}/release/rar-reader.exe "$name/"
+            7z a "$name.zip" "$name" > /dev/null
+          else
+            cp target/${{ matrix.target }}/release/rar-reader "$name/"
+            tar -czf "$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rar-reader-${{ matrix.target }}
+          path: |
+            rar-reader-*.zip
+            rar-reader-*.tar.gz
+
+  release:
+    name: GitHub release
+    needs: binaries
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum rar-reader-* > SHA256SUMS
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "rar-reader $GITHUB_REF_NAME" \
+            --notes "Command line binaries of rar-reader $GITHUB_REF_NAME with SHA-256 checksums (SHA256SUMS). The library is on crates.io as rar-reader."
