@@ -141,7 +141,40 @@ matches, and links in the archive are reported but not created.
   E8/E9 filter (libarchive's test archives); RAR 5 stored, LZSS, solid,
   volumes and all four filters. The RAR 4 x86 E8 filter without E9 is ported
   and unit-tested but no test archive uses it.
-- **Fuzzing**: see below.
+- **Fuzzing** (the `fuzz/` package: `cargo-fuzz` on Rust nightly, built
+  with debug assertions and overflow checks): six targets cover the whole
+  reader (open, then extract every entry forwards and again backwards, which
+  restarts solid streams), the header parsers alone (also behind an
+  executable stub and inside a larger stream), the RAR 4 decoder alone (LZSS,
+  PPMd blocks and filters on a raw packed stream), the PPMd model with RAR's
+  range decoder, the RAR 5 decoder alone (also several files of one solid
+  stream), and the small parts (each RAR 4 filter run directly, filter code
+  parsing, both kinds of Huffman tables, RAR 4 name decoding). Seeds are
+  libarchive's test archives and the packed streams cut from them. Each
+  target ran twice, the second time on the present code, for 60 to 90
+  minutes in all, without a finding:
+
+  | Target | Minutes | Runs |
+  | --- | --- | --- |
+  | `archive` | 80 | 1.6 million |
+  | `headers` | 60 | 79 million |
+  | `rar4_lz` | 90 | 5.5 million |
+  | `ppmd` | 90 | 2.4 million |
+  | `rar5` | 90 | 5.8 million |
+  | `filters` | 60 | 21 million |
+
+  The long runs were built without a sanitizer (the crate has no `unsafe`
+  code; libFuzzer's memory limit was on); the CI job runs every target for
+  30 seconds with AddressSanitizer.
+
+  ```sh
+  cargo +nightly fuzz run archive fuzz/corpus/archive tests/fixtures/libarchive -- \
+    -rss_limit_mb=2048 -malloc_limit_mb=1024 -timeout=20 -max_len=262144
+  cargo +nightly fuzz run rar5 fuzz/corpus/rar5 fuzz/seeds/rar5
+  ```
+
+  `cargo test --release --test fixtures -- --ignored write_fuzz_seeds`
+  writes the decoder seeds again.
 
 No test archive in this repository was made for it: they are libarchive's
 (see `tests/fixtures/libarchive/README.md`). The comparison with real-world
@@ -149,7 +182,27 @@ archives is local only.
 
 ## Speed
 
-To be completed.
+One thread on an AMD Ryzen AI 9 HX 370, median of seven runs, compared with
+bsdtar 3.8.10 (libarchive, the C code this crate was ported from) and
+7-Zip 25.01 (`7zz` with `-mmt1`), on archives of game mods published online
+and one of libarchive's test archives. "Decode" decodes and checks every
+file without writing it (`rar-reader test`, `bsdtar -xOf` to `/dev/null`,
+`7zz t`); "extract" writes the files to a RAM disk.
+
+| Archive | Unpacked | rar-reader decode / extract | bsdtar decode / extract | 7-Zip decode / extract |
+| --- | --- | --- | --- | --- |
+| RAR 4, LZSS with delta and audio filters | 142 MB | 0.49 s / 0.54 s | 0.50 s / 0.50 s | 0.45 s / 0.42 s |
+| RAR 4, LZSS with delta and audio filters | 139 MB | 0.71 s / 0.77 s | 0.72 s / 0.81 s | 0.53 s / 0.62 s |
+| RAR 4, LZSS with delta, RGB and audio filters | 27 MB | 0.21 s / 0.22 s | 0.19 s / 0.19 s | 0.18 s / 0.19 s |
+| RAR 4, PPMd and LZSS blocks (`ppmd_lzss_conversion`) | 242 MB | 0.12 s / 0.16 s | 0.09 s / 0.13 s | 0.13 s / 0.18 s |
+| RAR 5, LZSS with delta filters | 182 MB | 0.29 s / 0.38 s | 0.32 s / 0.35 s | 0.15 s / 0.14 s |
+
+Peak memory (resident set) was 7 MB for the RAR 4 archives (bsdtar 12 to
+16 MB, 7-Zip 11 to 15 MB) and 35 MB for the RAR 5 one, whose header asks for
+a 32 MiB dictionary (bsdtar 40 MB, 7-Zip 39 MB). The machine is a desktop
+with boost clocks and other work running: absolute times varied between
+sessions (most when writing to disk while the machine was busy), so compare
+the columns of one row rather than rows of different tables.
 
 ## Not affiliated
 

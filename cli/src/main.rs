@@ -150,7 +150,7 @@ fn method_name(m: Method) -> String {
 
 fn entry_json(e: &Entry) -> String {
     let mut s = format!(
-        "{{\"name\":{},\"raw_name\":\"{}\",\"kind\":\"{}\",\"size\":{},\"packed_size\":{},\"method\":\"{}\",\"host_os\":\"{:?}\",\"attributes\":{},\"solid\":{},\"encrypted\":{},\"first_volume\":{},\"last_volume\":{},\"unpack_version\":{}",
+        "{{\"name\":{},\"raw_name\":\"{}\",\"kind\":\"{}\",\"size\":{},\"packed_size\":{},\"method\":\"{}\",\"host_os\":\"{:?}\",\"attributes\":{},\"solid\":{},\"encrypted\":{},\"first_volume\":{},\"last_volume\":{},\"unpack_version\":{},\"dictionary_size\":{}",
         json_str(&e.name),
         hex(&e.raw_name),
         kind_name(e),
@@ -164,6 +164,7 @@ fn entry_json(e: &Entry) -> String {
         e.first_volume,
         e.last_volume,
         e.unpack_version,
+        e.dictionary_size,
     );
     if let Some(t) = e.modified {
         s.push_str(&format!(",\"modified\":\"{t}\""));
