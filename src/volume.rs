@@ -79,7 +79,11 @@ mod tests {
     #[test]
     fn new_scheme_keeps_width_and_case() {
         assert_eq!(v("a/x.part1.rar", 0).unwrap(), "a/x.part1.rar");
-        assert_eq!(v("a/x.part1.rar", 1).unwrap(), "a/x.part2.rar");
+        // The folder is kept; the separator is the platform's own.
+        assert_eq!(
+            volume_path(Path::new("a/x.part1.rar"), 1).unwrap(),
+            Path::new("a").join("x.part2.rar")
+        );
         assert_eq!(v("x.part9.rar", 1).unwrap(), "x.part10.rar");
         assert_eq!(v("x.part01.rar", 9).unwrap(), "x.part10.rar");
         assert_eq!(v("x.part0001.rar", 3).unwrap(), "x.part0004.rar");
