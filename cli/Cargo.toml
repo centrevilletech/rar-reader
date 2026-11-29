@@ -1,0 +1,19 @@
+[package]
+name = "rar-reader-cli"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "BSD-2-Clause"
+description = "Command line tool to list, test and extract RAR archives, built on rar-reader"
+readme = "../README.md"
+repository = "https://github.com/centrevilletech/rar-reader"
+homepage = "https://centrevilletech.com"
+keywords = ["rar", "archive", "unpack", "cli"]
+categories = ["compression", "command-line-utilities"]
+
+[[bin]]
+name = "rar-reader"
+path = "src/main.rs"
+
+[dependencies]
+rar-reader = { path = "..", version = "0.1.0" }
