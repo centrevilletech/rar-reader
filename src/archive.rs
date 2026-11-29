@@ -180,6 +180,44 @@ impl Archive<BufReader<File>> {
     }
 }
 
+impl<R> Archive<R> {
+    /// The archive's files, directories and links, in archive order.
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// RAR 4 or RAR 5.
+    pub fn format(&self) -> Format {
+        self.format
+    }
+
+    /// The main header marks the archive solid.
+    pub fn is_solid(&self) -> bool {
+        self.solid
+    }
+
+    /// The main header marks the archive as a volume of a multi-volume set.
+    pub fn is_multi_volume(&self) -> bool {
+        self.multi_volume
+    }
+
+    /// How many volumes were read.
+    pub fn volume_count(&self) -> usize {
+        self.volumes.len()
+    }
+
+    /// Bytes before the archive in the first volume: the size of a self-extractor's executable
+    /// stub, or 0.
+    pub fn sfx_offset(&self) -> u64 {
+        self.sfx_offset
+    }
+
+    /// Bytes written by all extractions so far (counted against `max_total_size`).
+    pub fn total_written(&self) -> u64 {
+        self.written
+    }
+}
+
 impl<R: Read + Seek> Archive<R> {
     /// Reads a single-volume archive (or only the first volume of a set) with the default
     /// [`Limits`]. The archive (or the self-extractor holding it) starts at the source's current
@@ -289,42 +327,6 @@ impl<R: Read + Seek> Archive<R> {
             written: 0,
             solid_state: None,
         })
-    }
-
-    /// The archive's files, directories and links, in archive order.
-    pub fn entries(&self) -> &[Entry] {
-        &self.entries
-    }
-
-    /// RAR 4 or RAR 5.
-    pub fn format(&self) -> Format {
-        self.format
-    }
-
-    /// The main header marks the archive solid.
-    pub fn is_solid(&self) -> bool {
-        self.solid
-    }
-
-    /// The main header marks the archive as a volume of a multi-volume set.
-    pub fn is_multi_volume(&self) -> bool {
-        self.multi_volume
-    }
-
-    /// How many volumes were read.
-    pub fn volume_count(&self) -> usize {
-        self.volumes.len()
-    }
-
-    /// Bytes before the archive in the first volume: the size of a self-extractor's executable
-    /// stub, or 0.
-    pub fn sfx_offset(&self) -> u64 {
-        self.sfx_offset
-    }
-
-    /// Bytes written by all extractions so far (counted against `max_total_size`).
-    pub fn total_written(&self) -> u64 {
-        self.written
     }
 
     /// Extracts entry `index` to `out` and verifies its checksum. Returns the number of bytes

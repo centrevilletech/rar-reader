@@ -128,3 +128,37 @@ pub fn rar4_name(raw: &[u8], unicode: bool) -> String {
         .map(|(n, _)| n)
         .unwrap_or_default()
 }
+
+/// The packed data of each compressed entry of an archive held in memory, for fuzz seeds:
+/// `(is_rar5, unpacked size, window size, packed bytes)`.
+pub fn packed_streams(archive: &[u8]) -> Vec<(bool, u64, u64, Vec<u8>)> {
+    use std::io::Read as _;
+    let Ok(a) = crate::Archive::new(Cursor::new(archive.to_vec())) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in a.entries() {
+        if !e.is_file() || e.encrypted || e.packed_size == 0 || e.data.segments.len() != 1 {
+            continue;
+        }
+        let compressed = match e.data.format {
+            crate::Format::Rar4 => (0x31..=0x35).contains(&e.data.method),
+            crate::Format::Rar5 => (1..=5).contains(&e.data.method),
+        };
+        if !compressed {
+            continue;
+        }
+        let mut volumes = [Cursor::new(archive)];
+        let mut input = Packed::new(&mut volumes, &e.data.segments);
+        let mut buf = Vec::new();
+        if input.read_to_end(&mut buf).is_ok() {
+            out.push((
+                e.data.format == crate::Format::Rar5,
+                e.size,
+                e.data.window,
+                buf,
+            ));
+        }
+    }
+    out
+}

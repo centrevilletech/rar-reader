@@ -1,0 +1,52 @@
+[package]
+name = "rar-reader-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+license = "BSD-2-Clause"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.rar-reader]
+path = ".."
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true
+
+[[bin]]
+name = "archive"
+path = "fuzz_targets/archive.rs"
+doc = false
+
+[[bin]]
+name = "headers"
+path = "fuzz_targets/headers.rs"
+doc = false
+
+[[bin]]
+name = "rar4_lz"
+path = "fuzz_targets/rar4_lz.rs"
+doc = false
+
+[[bin]]
+name = "ppmd"
+path = "fuzz_targets/ppmd.rs"
+doc = false
+
+[[bin]]
+name = "rar5"
+path = "fuzz_targets/rar5.rs"
+doc = false
+
+[[bin]]
+name = "filters"
+path = "fuzz_targets/filters.rs"
+doc = false
