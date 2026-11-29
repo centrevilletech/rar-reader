@@ -209,7 +209,8 @@ pub(crate) fn decode(
     let mut d = Decoder::new(input, unp_size, limits.max_memory);
     let r = d.run(sink);
     if let Some(e) = d.br.error.take() {
-        return Err(Error::Io(e));
+        // A volume that ends inside the packed data is a truncated archive, not an I/O fault.
+        return Err(Error::from(e));
     }
     r
 }
