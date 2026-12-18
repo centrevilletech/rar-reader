@@ -126,7 +126,7 @@ pub enum Unsupported {
     Dictionary,
     /// A RAR 4 filter program that is not one of the standard filters.
     VmProgram,
-    /// A RAR 4 PPMd block that carries filter code.
+    /// Retained for compatibility. PPMd blocks now use the same filters as LZSS.
     PpmdFilter,
     /// A RAR 5 filter type other than delta, x86 or ARM.
     Filter(u8),

@@ -39,7 +39,7 @@ use std::io::Read;
 use crate::archive::Sink;
 use crate::bits::BitReader;
 use crate::ppmd7::{ByteIn, Ppmd7, RangeDecoder};
-use crate::{Error, LimitKind, Limits, Result, Unsupported};
+use crate::{Error, LimitKind, Limits, Result};
 use filters::Filters;
 use huffman::HuffmanCode;
 
@@ -172,7 +172,6 @@ pub(crate) struct Decoder<'a> {
     max_memory: u64,
     unp_size: u64,
     offset: u64,
-    bytes_uncopied: u64,
     dictionary_size: u32,
     lzss: Lzss,
     maincode: HuffmanCode,
@@ -222,7 +221,6 @@ impl<'a> Decoder<'a> {
             max_memory,
             unp_size,
             offset: 0,
-            bytes_uncopied: 0,
             dictionary_size: 0,
             lzss: Lzss {
                 window: Vec::new(),
@@ -295,13 +293,6 @@ impl<'a> Decoder<'a> {
                 return Ok(());
             }
 
-            if !self.is_ppmd_block && self.dictionary_size != 0 && self.bytes_uncopied > 0 {
-                let n = self.bytes_uncopied;
-                self.bytes_uncopied = 0;
-                self.emit_window(n, sink)?;
-                continue;
-            }
-
             if self.filters.lastend == self.filters.filterstart {
                 self.run_filters()?;
                 continue;
@@ -311,69 +302,52 @@ impl<'a> Decoder<'a> {
                 self.parse_codes()?;
             }
 
-            if self.is_ppmd_block {
-                let sym = self.ppmd_symbol()?;
-                if sym != self.ppmd_escape {
-                    self.lzss.emit_literal(sym as u8);
-                    self.bytes_uncopied += 1;
-                } else {
-                    match self.ppmd_symbol()? {
-                        0 => {
-                            self.start_new_table = true;
-                            continue;
-                        }
-                        2 => {
-                            // End of PPMd data.
-                            self.ppmd_eod = true;
-                            continue;
-                        }
-                        3 => return Err(Error::Unsupported(Unsupported::PpmdFilter)),
-                        4 => {
-                            let mut lzss_offset = 0u32;
-                            for i in (0..3).rev() {
-                                lzss_offset |= self.ppmd_symbol()? << (i * 8);
-                            }
-                            let length = self.ppmd_symbol()?;
-                            self.lzss.emit_match(lzss_offset + 2, length + 32);
-                            self.bytes_uncopied += u64::from(length + 32);
-                        }
-                        5 => {
-                            let length = self.ppmd_symbol()?;
-                            self.lzss.emit_match(1, length + 4);
-                            self.bytes_uncopied += u64::from(length + 4);
-                        }
-                        _ => {
-                            self.lzss.emit_literal(sym as u8);
-                            self.bytes_uncopied += 1;
-                        }
-                    }
-                }
-            } else {
-                let start = self.offset;
-                let mut end = start + u64::from(self.dictionary_size);
-                // Do not overwrite unwritten data at 'start': keep room for the longest match
-                // (260 bytes) when the window allows it.
-                if self.dictionary_size > 260 {
-                    end -= 260;
-                }
-                if self.filters.filterstart < end {
-                    end = self.filters.filterstart;
-                }
-                // Never decode past the declared size (libarchive relies on the stream's end
-                // marker; stopping here gives the same bytes for every stream it reads).
-                end = end.min(self.unp_size);
-                self.expand(&mut end)?;
-                self.bytes_uncopied = end - start;
-                self.filters.lastend = end;
-                if self.filters.lastend != self.filters.filterstart && self.bytes_uncopied == 0 {
-                    // Broken RAR files cause this case.
-                    return Err(Error::Corrupt("internal error extracting RAR file"));
-                }
+            // Both block types feed the same window. A filter may start or finish
+            // on either side of a block transition. Leave room for the longest
+            // match (PPMd escape 4, up to 255 + 32 bytes) at the end of a batch.
+            let start = self.offset;
+            let mut room = self.dictionary_size;
+            if room > 287 {
+                room -= 287;
             }
-            let n = self.bytes_uncopied;
-            self.bytes_uncopied = 0;
-            self.emit_window(n, sink)?;
+            let mut end = start.saturating_add(u64::from(room)).min(self.unp_size);
+            self.expand(&mut end)?;
+            self.filters.lastend = end;
+            if end < start || (end == start && end != self.filters.filterstart && !self.ppmd_eod) {
+                return Err(Error::Corrupt("internal error extracting RAR file"));
+            }
+            self.emit_window(end - start, sink)?;
         }
+    }
+
+    fn expand_ppmd(&mut self, end: &mut u64) -> Result<()> {
+        let sym = self.ppmd_symbol()?;
+        if sym != self.ppmd_escape {
+            self.lzss.emit_literal(sym as u8);
+            return Ok(());
+        }
+        match self.ppmd_symbol()? {
+            0 => self.parse_codes()?,
+            2 => {
+                self.ppmd_eod = true;
+                *end = self.lzss.position;
+            }
+            3 => self.read_filter(end)?,
+            4 => {
+                let mut offset = 0u32;
+                for _ in 0..3 {
+                    offset = (offset << 8) | self.ppmd_symbol()?;
+                }
+                let length = self.ppmd_symbol()?;
+                self.lzss.emit_match(offset + 2, length + 32);
+            }
+            5 => {
+                let length = self.ppmd_symbol()?;
+                self.lzss.emit_match(1, length + 4);
+            }
+            _ => self.lzss.emit_literal(sym as u8),
+        }
+        Ok(())
     }
 
     fn ppmd_symbol(&mut self) -> Result<u32> {
@@ -413,17 +387,20 @@ impl<'a> Decoder<'a> {
         if self.is_ppmd_block {
             let ppmd_flags = self.take(7)?;
             // Memory is allocated in MB.
-            if ppmd_flags & 0x20 != 0 {
-                self.dictionary_size = (self.take(8)? + 1) << 20;
-            }
+            // The PPMd model size is independent of the shared LZSS window.
+            let model_size = if ppmd_flags & 0x20 != 0 {
+                Some((self.take(8)? + 1) << 20)
+            } else {
+                None
+            };
+            // An escape byte belongs to the entry until another block changes it,
+            // even when the new block replaces the model.
             if ppmd_flags & 0x40 != 0 {
                 let esc = self.take(8)?;
                 self.ppmd_escape = esc;
                 self.pending_init_esc = Some(esc);
-            } else {
-                self.ppmd_escape = 2;
             }
-            if ppmd_flags & 0x20 != 0 {
+            if let Some(model_size) = model_size {
                 let mut maxorder = (ppmd_flags & 0x1F) + 1;
                 if maxorder > 16 {
                     maxorder = 16 + (maxorder - 16) * 3;
@@ -436,15 +413,11 @@ impl<'a> Decoder<'a> {
                 let carried_esc = self.ppmd.as_ref().map_or(0, Ppmd7::init_esc);
                 self.ppmd = None;
                 self.ppmd_valid = false;
-                if self.dictionary_size == 0 {
-                    return Err(Error::Corrupt("invalid zero dictionary size"));
-                }
-                let need = u64::from(self.dictionary_size) + self.lzss.window.len() as u64;
+                let need = u64::from(model_size) + self.lzss.window.len() as u64;
                 if need > self.max_memory {
                     return Err(Error::Limit(LimitKind::Memory));
                 }
-                let mut model =
-                    Ppmd7::new(self.dictionary_size).ok_or(Error::Limit(LimitKind::Memory))?;
+                let mut model = Ppmd7::new(model_size).ok_or(Error::Limit(LimitKind::Memory))?;
                 let mut input = PpmdIn {
                     br: &mut self.br,
                     truncated: false,
@@ -548,10 +521,7 @@ impl<'a> Decoder<'a> {
             self.lengthcode = HuffmanCode::create(&t[..LENGTHCODE_SIZE], MAX_SYMBOL_LENGTH)?;
         }
 
-        if self.dictionary_size == 0
-            || self.lzss.window.is_empty()
-            || (self.lzss.mask as u64 + 1) < u64::from(self.dictionary_size)
-        {
+        if self.lzss.window.is_empty() {
             // Seems as though dictionary sizes are not used. Even so, minimize memory usage as
             // much as possible.
             let new_size = if self.unp_size >= u64::from(DICTIONARY_MAX_SIZE) {
@@ -584,8 +554,8 @@ impl<'a> Decoder<'a> {
                 return Ok(());
             }
             if self.is_ppmd_block {
-                *end = self.lzss.position;
-                return Ok(());
+                self.expand_ppmd(end)?;
+                continue;
             }
 
             let symbol = Self::read_code(&mut self.maincode, &mut self.br)?;
@@ -698,18 +668,28 @@ impl<'a> Decoder<'a> {
         }
     }
 
+    // Inside a PPMd block the entire descriptor, including flags and
+    // extended length, consists of model symbols. Escape bytes here are data.
+    fn filter_byte(&mut self) -> Result<u32> {
+        if self.is_ppmd_block {
+            self.ppmd_symbol()
+        } else {
+            self.take(8)
+        }
+    }
+
     fn read_filter(&mut self, end: &mut u64) -> Result<()> {
-        let flags = self.take(8)? as u8;
+        let flags = self.filter_byte()? as u8;
         let mut length = u32::from(flags & 0x07) + 1;
         if length == 7 {
-            length = self.take(8)? + 7;
+            length = self.filter_byte()? + 7;
         } else if length == 8 {
-            length = self.take(8)? << 8;
-            length |= self.take(8)?;
+            length = self.filter_byte()? << 8;
+            length |= self.filter_byte()?;
         }
         let mut code = vec![0u8; length as usize];
         for b in &mut code {
-            *b = self.take(8)? as u8;
+            *b = self.filter_byte()? as u8;
         }
         let position = self.lzss.position;
         let window_size = self.lzss.size() as u32;
@@ -755,6 +735,20 @@ mod tests {
         assert_eq!(rar_fls(1), 1);
         assert_eq!(rar_fls(20), 16);
         assert_eq!(rar_fls(0x8000_0001), 0x8000_0000);
+    }
+
+    #[test]
+    fn ppmd_model_reset_keeps_escape_and_window_history() {
+        // Two order-2 blocks. The first sets escape 9 and gives A, B, 9, 0.
+        // The second omits the escape flag and gives 9, 5, 0 to repeat B four times.
+        let mut input: &[u8] = &[
+            0xe1, 0x00, 0x09, 0x41, 0x03, 0xad, 0x71, 0x97, 0x00, 0x00, 0xa1, 0x00, 0x08, 0xfb,
+            0xeb, 0x8d, 0x00, 0x00,
+        ];
+        let mut out = Vec::new();
+        let mut sink = Sink::new(Some(&mut out), 6, None);
+        decode(&mut input, 6, &Limits::default(), &mut sink).unwrap();
+        assert_eq!(out, b"ABBBBB");
     }
 
     #[test]

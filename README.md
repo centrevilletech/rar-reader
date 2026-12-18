@@ -31,8 +31,9 @@ came from where.
 Each ported file keeps libarchive's copyright notice. No code from the unRAR
 source, UnRAR.dll, WinRAR or anything else under the unRAR license was used
 or read; RARLAB's public RAR 5.0 format note was used only as documentation
-of the container layout. What libarchive cannot read, rar-reader does not
-read either (see [What it reads](#what-it-reads)).
+of the container layout. Support for standard filters inside PPMd blocks
+is an independent extension of the port. It uses the existing PPMd model
+to read the descriptor and the same filters as LZSS blocks.
 
 The 2-clause BSD license is compatible with the GNU GPL: a GPL-3.0-only
 program can use rar-reader and distribute it as part of the larger work, as
@@ -44,7 +45,7 @@ long as the notices in LICENSE and NOTICE stay with it.
 | --- | --- | --- | --- |
 | RAR 1.5 to 4.x container | Main, file, comment, recovery and other blocks; Unicode and code page file names; extended times; MS-DOS, Windows and Unix attributes | Encrypted headers (reported as such) | Real archives and test archives |
 | RAR 4 stored and LZSS (RAR 2.9 to 4.x) | Yes | RAR 1.5 and 2.x compression (unpack versions 15 to 26) | Real archives and test archives |
-| RAR 4 PPMd variant H | Yes, also switching with LZSS blocks | Filters inside PPMd blocks | Test archives, fuzzing |
+| RAR 4 PPMd variant H | Yes, including standard filters and transitions to and from LZSS blocks | | Test archives, fuzzing, unit tests and three real archives with filtered blocks |
 | RAR 4 filters | Delta, x86 E8, x86 E8/E9, RGB, audio, recognised by their code as libarchive does | Any other filter program | Delta, RGB, audio: real archives; E8/E9: a test archive; E8 alone: unit tests and fuzzing only |
 | RAR 4 solid archives | The first file of a solid stream | Files that continue a solid stream (libarchive does not read them either) | Typed error tested |
 | RAR 5 container | Main, file, service and end blocks; UTF-8 names; Unix and Windows times; file versions; Windows and Unix attributes | Encrypted headers (reported as such) | Real archives and test archives |

@@ -637,6 +637,67 @@ mod tests {
     }
 
     #[test]
+    fn ppmd_filter_and_surrounding_literals() {
+        // Invented order-2 PPMd streams. Escape 2, command 3, then a descriptor
+        // with short, one-byte extended or two-byte extended length. Its first
+        // four bytes 04 40 20 80 mean skip one byte, filter four, R0 = 1.
+        // The six following symbols are 99 11 12 13 14 98 (hex).
+        let streams: &[&[u8]] = &[
+            &[
+                0xa1, 0x00, 0x02, 0x05, 0x10, 0x8a, 0xaf, 0xd0, 0x5c, 0x45, 0xe3, 0x72, 0xbd, 0x98,
+                0xf3, 0xc5, 0xdb, 0x00,
+            ],
+            &[
+                0xa1, 0x00, 0x02, 0x05, 0x13, 0x5e, 0x71, 0x16, 0x75, 0x65, 0x7a, 0xd8, 0xd1, 0x9b,
+                0x77, 0xad, 0x45, 0xe8, 0xa6, 0xdd, 0xdd, 0xb2, 0x01, 0x00,
+            ],
+            &[
+                0xa1, 0x00, 0x02, 0x05, 0x14, 0x46, 0x2f, 0x62, 0x26, 0x47, 0x41, 0xfb, 0x2f, 0x73,
+                0xa7, 0x40, 0xaf, 0x0f, 0x11, 0x26, 0x00, 0x00,
+            ],
+        ];
+        for mut input in streams.iter().copied() {
+            let mut decoder = super::super::Decoder::new(&mut input, 6, 2 << 20);
+            // Reuse a previously seen delta program without embedding VM code.
+            decoder.filters.progs.push(Program {
+                crc: 0x0E06_077D,
+                len: 0x1D,
+                usagecount: 0,
+                oldfilterlength: 0,
+            });
+            let mut out = Vec::new();
+            let mut sink = crate::archive::Sink::new(Some(&mut out), 6, None);
+            decoder.run(&mut sink).unwrap();
+            assert_eq!(out, [0x99, 0xef, 0xdd, 0xca, 0xb6, 0x98]);
+        }
+    }
+
+    #[test]
+    fn ppmd_filter_rejects_unknown_program() {
+        // Escape 2, command 3, flags 23, descriptor 00 10 40 17 and literal 77
+        // (hex). The one-byte program 00 has a valid XOR but is not standard.
+        let mut input: &[u8] = &[
+            0xa1, 0x00, 0x02, 0x05, 0x01, 0x65, 0xcc, 0xd6, 0xe2, 0xfd, 0xcf, 0xc3, 0x00,
+        ];
+        let mut decoder = super::super::Decoder::new(&mut input, 1, 2 << 20);
+        let mut sink = crate::archive::Sink::discard(1);
+        assert!(matches!(
+            decoder.run(&mut sink),
+            Err(Error::Unsupported(Unsupported::VmProgram))
+        ));
+        assert_eq!(sink.written(), 0);
+    }
+
+    #[test]
+    fn truncated_ppmd_filter_descriptor() {
+        let mut input: &[u8] = &[0xa1, 0x00, 0x02, 0x05, 0x10, 0x8a, 0xaf, 0xd0, 0x5c, 0x45];
+        let mut decoder = super::super::Decoder::new(&mut input, 6, 2 << 20);
+        let mut sink = crate::archive::Sink::discard(6);
+        assert!(matches!(decoder.run(&mut sink), Err(Error::Truncated)));
+        assert_eq!(sink.written(), 0);
+    }
+
+    #[test]
     fn delta_undoes_a_per_channel_difference() {
         // Two channels: values 10, 20, 30 ... and 1, 2, 3 ... stored as negated differences.
         let plain: Vec<u8> = (0..16u8)
